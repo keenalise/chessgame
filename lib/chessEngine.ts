@@ -234,6 +234,24 @@ export function hasAnyLegalMove(state: GameState, color: PieceColor): boolean {
   return false;
 }
 
+/**
+ * Total number of legal moves `color` has. Used by the Game Review to spot
+ * forced moves (exactly one legal reply), which must never be scored as
+ * mistakes. Promotions count once per destination square, which is all the
+ * "was there a choice?" question needs.
+ */
+export function countLegalMoves(state: GameState, color: PieceColor): number {
+  let count = 0;
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const piece = state.board[row][col];
+      if (!piece || pieceColor(piece) !== color) continue;
+      count += getLegalDestinations({ ...state, turn: color }, { row, col }).length;
+    }
+  }
+  return count;
+}
+
 export function isCheckmate(state: GameState, color: PieceColor): boolean {
   return isInCheck(state.board, color) && !hasAnyLegalMove(state, color);
 }
@@ -657,6 +675,29 @@ export function positionKey(state: GameState): string {
 }
 
 /** UCI-style move string, e.g. "e2e4" or "e7e8q" for promotion. */
+/**
+ * Converts an engine line (UCI moves, e.g. ["g1f3", "b8c6"]) into readable SAN
+ * by replaying it from `state`. Stops early if a move doesn't apply, so a
+ * truncated or stale PV can never throw. Used to show the engine's recommended
+ * continuation in the Game Review.
+ */
+export function uciLineToSan(state: GameState, uciMoves: string[], maxPlies = 6): string[] {
+  const promoByLetter: Record<string, PieceKind> = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
+  const out: string[] = [];
+  let cur = state;
+  for (const uci of uciMoves.slice(0, maxPlies)) {
+    if (!uci || uci.length < 4) break;
+    const from = { row: 8 - parseInt(uci[1], 10), col: uci.charCodeAt(0) - 97 };
+    const to = { row: 8 - parseInt(uci[3], 10), col: uci.charCodeAt(2) - 97 };
+    if (Number.isNaN(from.row) || Number.isNaN(to.row)) break;
+    if (!isMoveLegal(cur, from, to)) break;
+    const { state: next, move } = applyMove(cur, from, to, { promotion: promoByLetter[uci[4]] });
+    out.push(move.notation);
+    cur = next;
+  }
+  return out;
+}
+
 export function moveToUCI(move: MoveRecord): string {
   const promoLetter: Record<PieceKind, string> = {
     pawn: '',

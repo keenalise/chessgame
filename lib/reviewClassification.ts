@@ -5,6 +5,7 @@ export type MoveClassification =
   | 'excellent'
   | 'good'
   | 'book'
+  | 'forced'
   | 'inaccuracy'
   | 'mistake'
   | 'blunder';
@@ -17,6 +18,7 @@ export const CLASSIFICATION_ORDER: MoveClassification[] = [
   'excellent',
   'good',
   'book',
+  'forced',
   'inaccuracy',
   'mistake',
   'blunder',
@@ -30,7 +32,11 @@ export interface ReviewedMove {
   cpAfter: number | null;
   mateBefore: number | null;
   mateAfter: number | null;
+  /** Engine's best move in the position before this move (UCI). */
   bestMove: string | null;
+  /** Engine's recommended continuation from before this move (UCI moves). */
+  bestPv: string[];
+  /** How much win% the mover gave up (0 = nothing). */
   winPercentDrop: number;
 }
 
@@ -115,37 +121,68 @@ export interface DetailedClassificationInput {
   sacrifice: number;
   /** Whether this move is still following the opening book. */
   isBook: boolean;
+  /** Second-best line's score before the move (MultiPV 2), White's perspective. */
+  secondCp?: number | null;
+  secondMate?: number | null;
+  /** How many legal moves the mover had. 1 means the move was forced. */
+  legalMoveCount?: number;
 }
 
 /**
- * Full chess.com-style classification. Starts from the six quality tiers, then
- * layers on the three "special" labels:
+ * How much better the best move must be than the second-best (in win%) before
+ * we call finding it "Great" - i.e. it was effectively the only good move.
+ */
+const GREAT_ONLY_MOVE_GAP = 10;
+
+/**
+ * Full classification. Starts from the six quality tiers (by win% lost), then
+ * layers on the "special" labels, in precedence order:
  *
- *  - book:      the move is known opening theory.
+ *  - forced:    the mover had exactly one legal move, so the move says nothing
+ *               about their play - never penalise it, even if the eval fell.
+ *  - book:      the move is known opening theory (see lib/openingBook.ts).
  *  - brilliant: a top move that sacrifices real material (>= an exchange) while
  *               keeping the position sound, from a position that wasn't already
  *               completely winning.
- *  - great:     the engine's single best move found in a balanced / slightly
- *               worse position - an approximation of chess.com's "only move".
+ *  - great:     the player found the best move when it was effectively the ONLY
+ *               good move - the second-best line (MultiPV 2) is at least
+ *               GREAT_ONLY_MOVE_GAP win% worse.
  *
- * NOTE: brilliant/great are necessarily heuristic here. The engine returns a
- * single principal variation (no multi-PV), so we can't measure the gap to the
- * second-best move the way chess.com does; we approximate "only move" via the
- * position being balanced and the played move matching the engine's best.
+ * This is our own transparent scheme driven by engine evaluations; it is not
+ * and does not claim to be chess.com's proprietary algorithm. Where MultiPV
+ * data is unavailable, "great" simply never fires (we do not guess).
  */
 export function classifyMoveDetailed(input: DetailedClassificationInput): {
   classification: MoveClassification;
   winPercentDrop: number;
 } {
-  const { moverColor, cpBefore, mateBefore, cpAfter, mateAfter, playedUci, bestUci, sacrifice, isBook } = input;
+  const {
+    moverColor,
+    cpBefore,
+    mateBefore,
+    cpAfter,
+    mateAfter,
+    playedUci,
+    bestUci,
+    sacrifice,
+    isBook,
+    secondCp,
+    secondMate,
+    legalMoveCount,
+  } = input;
   const base = classifyMove(moverColor, cpBefore, mateBefore, cpAfter, mateAfter);
+
+  // A move you had no choice about is neither good nor bad.
+  if (legalMoveCount === 1) return { classification: 'forced', winPercentDrop: 0 };
 
   if (isBook) return { classification: 'book', winPercentDrop: base.winPercentDrop };
 
-  const winBefore = evalToWinPercent(cpBefore, mateBefore);
-  const winAfter = evalToWinPercent(cpAfter, mateAfter);
-  const moverWinBefore = moverColor === 'white' ? winBefore : 100 - winBefore;
-  const moverWinAfter = moverColor === 'white' ? winAfter : 100 - winAfter;
+  const toMoverWin = (cp: number | null, mate: number | null) => {
+    const w = evalToWinPercent(cp, mate);
+    return moverColor === 'white' ? w : 100 - w;
+  };
+  const moverWinBefore = toMoverWin(cpBefore, mateBefore);
+  const moverWinAfter = toMoverWin(cpAfter, mateAfter);
 
   const playedBest = !!playedUci && !!bestUci && playedUci === bestUci;
   const topTier = base.classification === 'best' || base.classification === 'excellent';
@@ -156,18 +193,15 @@ export function classifyMoveDetailed(input: DetailedClassificationInput): {
     return { classification: 'brilliant', winPercentDrop: base.winPercentDrop };
   }
 
-  // Great: the one precise best move in a roughly balanced / slightly worse
-  // position (and not itself a sacrifice, which would be brilliant instead).
-  const balanced = mateBefore == null && Math.abs(cpBefore ?? 0) <= 110;
-  if (
-    playedBest &&
-    base.classification === 'best' &&
-    balanced &&
-    sacrifice < 1.5 &&
-    moverWinBefore >= 30 &&
-    moverWinBefore <= 62
-  ) {
-    return { classification: 'great', winPercentDrop: base.winPercentDrop };
+  // Great: the only good move. Requires real second-line data - the gap between
+  // best and second-best must be big enough that everything else throws away
+  // a meaningful chunk of the position.
+  const hasSecond = secondCp != null || secondMate != null;
+  if (playedBest && base.classification === 'best' && hasSecond && sacrifice < 1.5) {
+    const moverWinSecond = toMoverWin(secondCp ?? null, secondMate ?? null);
+    if (moverWinBefore - moverWinSecond >= GREAT_ONLY_MOVE_GAP) {
+      return { classification: 'great', winPercentDrop: base.winPercentDrop };
+    }
   }
 
   return base;

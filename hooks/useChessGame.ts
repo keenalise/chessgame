@@ -14,7 +14,8 @@ import {
   moveToUCI,
   positionKey,
 } from '@/lib/chessEngine';
-import { fetchBestMove, parseUCI } from '@/lib/engineApi';
+import { parseUCI } from '@/lib/engineApi';
+import { pickBotMove, type BotLevel } from '@/lib/chessBots';
 
 interface HistoryEntry {
   state: GameState;
@@ -42,6 +43,9 @@ export function useChessGame() {
   const [isVsComputer, setIsVsComputer] = useState(false);
   const [playerColor, setPlayerColor] = useState<PieceColor>('white');
   const [aiThinking, setAiThinking] = useState(false);
+  const [botLevel, setBotLevel] = useState<BotLevel>('intermediate');
+  /** True when the local engine was unavailable and we used the network fallback. */
+  const [botUsedFallback, setBotUsedFallback] = useState(false);
 
   const state = history[cursor].state;
   const isAtLivePosition = cursor === history.length - 1;
@@ -180,7 +184,8 @@ export function useChessGame() {
     setAiThinking(true);
     try {
       const fen = generateFEN(state);
-      const uci = await fetchBestMove(fen, state);
+      const { uci, usedFallback } = await pickBotMove(fen, state, botLevel);
+      setBotUsedFallback(usedFallback);
       if (!uci) return;
       const { from, to, promotion } = parseUCI(uci);
       const promoKind: PieceKind | undefined =
@@ -199,7 +204,7 @@ export function useChessGame() {
     } finally {
       setAiThinking(false);
     }
-  }, [isVsComputer, aiThinking, playerColor, state, commitMove]);
+  }, [isVsComputer, aiThinking, playerColor, state, commitMove, botLevel]);
 
   const moveHistory = useMemo(() => history.slice(1).map((entry) => entry.move as MoveRecord), [history]);
   const states = useMemo(() => history.map((entry) => entry.state), [history]);
@@ -223,6 +228,9 @@ export function useChessGame() {
     isVsComputer,
     playerColor,
     aiThinking,
+    botLevel,
+    setBotLevel,
+    botUsedFallback,
 
     selectSquare,
     resolvePromotion,

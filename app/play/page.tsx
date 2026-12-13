@@ -7,7 +7,10 @@ import { useChessGame } from '@/hooks/useChessGame';
 import { pieceImageUrl } from '@/lib/chessTypes';
 import type { PieceKind, PieceColor, Piece } from '@/lib/chessTypes';
 import { playChessSound } from '@/lib/chessSounds';
+import { BOT_LEVELS, BOT_PROFILES, isBotLevel } from '@/lib/chessBots';
+import { saveGame } from '@/lib/gameStorage';
 import PositionExplorer from '@/components/PositionExplorer';
+import LiveEvalBar from '@/components/LiveEvalBar';
 import styles from './play.module.css';
 
 /** Must match REVIEW_STORAGE_KEY in app/review/page.tsx. */
@@ -104,6 +107,8 @@ export default function PlayPage() {
     if (params.get('mode') === 'computer') {
       game.enableVsComputer();
     }
+    const level = params.get('level');
+    if (isBotLevel(level)) game.setBotLevel(level);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -134,29 +139,55 @@ export default function PlayPage() {
     prevMoveCount.current = n;
   }, [game.moveHistory]);
 
-  // A Lichess result sound once the game ends.
-  const endSoundPlayed = useRef(false);
+  // A Lichess result sound once the game ends, and archive the finished game.
+  const endHandled = useRef(false);
+  const [savedGameId, setSavedGameId] = useState<string | null>(null);
   useEffect(() => {
     if (!isGameOver) {
-      endSoundPlayed.current = false;
+      endHandled.current = false;
+      setSavedGameId(null);
       return;
     }
-    if (endSoundPlayed.current) return;
-    endSoundPlayed.current = true;
+    if (endHandled.current) return;
+    endHandled.current = true;
+
     let winner: PieceColor | 'draw';
-    if (manualEnd?.kind === 'resign') winner = manualEnd.loser === 'white' ? 'black' : 'white';
-    else if (manualEnd?.kind === 'draw') winner = 'draw';
-    else if (game.status.kind === 'checkmate') winner = game.status.winner;
-    else winner = 'draw'; // stalemate / draw by rule
-    const sound =
-      winner === 'draw'
-        ? 'draw'
-        : game.isVsComputer
-        ? winner === game.playerColor
-          ? 'victory'
-          : 'defeat'
-        : 'victory';
-    playChessSound(sound);
+    let method: string;
+    if (manualEnd?.kind === 'resign') {
+      winner = manualEnd.loser === 'white' ? 'black' : 'white';
+      method = 'Resignation';
+    } else if (manualEnd?.kind === 'draw') {
+      winner = 'draw';
+      method = 'Agreement';
+    } else if (game.status.kind === 'checkmate') {
+      winner = game.status.winner;
+      method = 'Checkmate';
+    } else if (game.status.kind === 'stalemate') {
+      winner = 'draw';
+      method = 'Stalemate';
+    } else {
+      winner = 'draw';
+      method = game.status.kind === 'draw' && game.status.reason === 'threefold-repetition' ? 'Repetition' : '50-Move Rule';
+    }
+
+    playChessSound(
+      winner === 'draw' ? 'draw' : game.isVsComputer ? (winner === game.playerColor ? 'victory' : 'defeat') : 'victory'
+    );
+
+    // Archive it so it shows up in Game History and can be reviewed later.
+    if (game.moveHistory.length > 0) {
+      setSavedGameId(
+        saveGame(user?.uid, {
+          winner,
+          method,
+          vsComputer: game.isVsComputer,
+          botLevel: game.isVsComputer ? game.botLevel : undefined,
+          playerColor: game.playerColor,
+          san: game.moveHistory.map((m) => m.notation),
+          moves: game.moveHistory.map((m) => ({ from: m.from, to: m.to, promotion: m.promotion })),
+        })
+      );
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGameOver]);
 
@@ -180,6 +211,14 @@ export default function PlayPage() {
     setCardDismissed(false);
     game.rematch();
   }
+  // Send whatever position is on the board (including one the user has
+  // scrubbed back to) into the preparation workspace, in a new tab. Opened
+  // synchronously in the click handler so popup blockers allow it. The live
+  // game is untouched - we only read its FEN.
+  function openPreparation() {
+    window.open(`/preparation?fen=${encodeURIComponent(game.fen)}`, '_blank', 'noopener');
+  }
+
   // Open the Game Review in its own window: stash the finished game (just the
   // move coordinates - the review window replays them) and pop it open.
   function openReview() {
@@ -191,7 +230,9 @@ export default function PlayPage() {
     } catch {
       /* storage unavailable - the review window will show its empty state */
     }
-    window.open('/review', 'keenchess-review');
+    // Prefer the archived copy (survives reloads); the handoff key above is the
+    // fallback when archiving wasn't possible.
+    window.open(savedGameId ? `/review?game=${encodeURIComponent(savedGameId)}` : '/review', 'keenchess-review');
   }
 
   if (loading) return <div className={styles.loadingScreen}>Loading…</div>;
@@ -293,7 +334,9 @@ export default function PlayPage() {
             active={!isGameOver && game.state.turn === 'black'}
           />
 
-          <div className={styles.boardWrap}>
+          <div className={styles.boardRow}>
+            <LiveEvalBar fen={game.fen} paused={game.aiThinking} />
+            <div className={styles.boardWrap}>
             <div className={styles.board}>
               {game.state.board.map((row, rowIndex) =>
                 row.map((piece, colIndex) => {
@@ -360,6 +403,7 @@ export default function PlayPage() {
                 </div>
               </div>
             )}
+            </div>
           </div>
 
           <PlayerCard
@@ -382,6 +426,36 @@ export default function PlayPage() {
               🤖 vs Computer
               <span className={styles.toggleState}>{game.isVsComputer ? 'ON' : 'OFF'}</span>
             </button>
+
+            {game.isVsComputer && (
+              <div className={styles.botLevels}>
+                <span className={styles.botLevelsLabel}>Difficulty</span>
+                <div className={styles.botLevelRow} role="group" aria-label="Bot difficulty">
+                  {BOT_LEVELS.map((level) => {
+                    const profile = BOT_PROFILES[level];
+                    const active = game.botLevel === level;
+                    return (
+                      <button
+                        key={level}
+                        className={`${styles.botLevelBtn} ${active ? styles.botLevelActive : ''}`}
+                        onClick={() => game.setBotLevel(level)}
+                        aria-pressed={active}
+                        title={profile.blurb}
+                      >
+                        <span aria-hidden>{profile.icon}</span>
+                        {profile.name}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className={styles.botLevelBlurb}>{BOT_PROFILES[game.botLevel].blurb}</span>
+                {game.botUsedFallback && (
+                  <span className={styles.botFallback}>
+                    Local engine unavailable — using the online fallback, so difficulty isn&apos;t applied.
+                  </span>
+                )}
+              </div>
+            )}
 
             {!isGameOver ? (
               <div className={styles.actionRow}>
@@ -416,6 +490,14 @@ export default function PlayPage() {
               </>
             )}
           </div>
+
+          <button
+            className={styles.prepBtn}
+            onClick={openPreparation}
+            title="Open this exact position in the preparation workspace"
+          >
+            🔍 Explore Historical Position
+          </button>
 
           <div className={styles.movesTitle}>Moves</div>
           <div className={styles.moveList}>

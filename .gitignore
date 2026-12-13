@@ -18,3 +18,9 @@ yarn-debug.log*
 yarn-error.log*
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Personal working docs (local only)
+agent.md
+progress.md
+context.md
+ 

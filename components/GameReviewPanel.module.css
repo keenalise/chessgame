@@ -272,6 +272,90 @@
   color: var(--text-muted);
 }
 
+/* Whose turn it is in the displayed position. */
+.turnChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 20px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.turnDot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.turnDotWhite {
+  background: #f4f8fc;
+}
+
+.turnDotBlack {
+  background: #2a3a4f;
+}
+
+/* Engine evaluation + principal variation for the displayed position. */
+.engineRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  min-height: 34px;
+  overflow: hidden;
+}
+
+.engineEval {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-hover);
+  flex-shrink: 0;
+}
+
+.engineLabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-faint);
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.enginePv {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.enginePvEmpty {
+  flex: 1;
+  color: var(--text-faint);
+}
+
+.engineDepth {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
 /* --- nav --- */
 .navRow {
   display: flex;
@@ -508,6 +592,9 @@
 .iconBook {
   background: var(--cls-book);
 }
+.iconForced {
+  background: var(--cls-forced);
+}
 .iconInaccuracy {
   background: var(--cls-inaccuracy);
 }
@@ -522,4 +609,100 @@
   .leftPane {
     width: 100%;
   }
+}
+
+/* --- opening name + key moments --- */
+.openingRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.openingLabel {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.openingName {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openingPlies {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.moments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.momentRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.momentRow:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.momentMove {
+  flex: 1;
+  font-weight: 600;
+}
+
+.momentDrop {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--cls-blunder);
+}
+
+/* Sends the displayed position to the preparation workspace. */
+.prepBtn {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.prepBtn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
 }

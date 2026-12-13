@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { Board, GameState, MoveRecord } from '@/lib/chessTypes';
-import { generateFEN, isCheckmate, isStalemate, moveToUCI } from '@/lib/chessEngine';
+import { countLegalMoves, generateFEN, isCheckmate, isStalemate, moveToUCI } from '@/lib/chessEngine';
 import { getStockfishEngine } from '@/lib/stockfishEngine';
 import { calculateAccuracy, classifyMoveDetailed, type ReviewedMove } from '@/lib/reviewClassification';
 import { isBookMove } from '@/lib/openingBook';
@@ -31,6 +31,13 @@ export interface PositionEval {
   cp: number | null;
   mate: number | null;
   bestMove: string | null;
+  /** Engine's recommended continuation (UCI moves). */
+  pv: string[];
+  /** Second-best line's score, when MultiPV returned one. */
+  secondCp: number | null;
+  secondMate: number | null;
+  /** Search depth actually reached (0 for synthesized terminal positions). */
+  depth: number;
 }
 
 interface UseGameReviewResult {
@@ -83,12 +90,32 @@ export function useGameReview(states: GameState[], moves: MoveRecord[]): UseGame
       if (isCheckmate(st, st.turn)) {
         // The side to move is mated. From White's perspective, a positive
         // mate means White is delivering it.
-        evals.push({ cp: null, mate: st.turn === 'black' ? 1 : -1, bestMove: null });
+        evals.push({
+          cp: null,
+          mate: st.turn === 'black' ? 1 : -1,
+          bestMove: null,
+          pv: [],
+          secondCp: null,
+          secondMate: null,
+          depth: 0,
+        });
       } else if (isStalemate(st, st.turn)) {
-        evals.push({ cp: 0, mate: null, bestMove: null }); // dead equal (draw)
+        // Dead equal (draw).
+        evals.push({ cp: 0, mate: null, bestMove: null, pv: [], secondCp: null, secondMate: null, depth: 0 });
       } else {
-        const result = await engine.evaluate(generateFEN(st), REVIEW_DEPTH);
-        evals.push({ cp: result.cp, mate: result.mate, bestMove: result.bestMove });
+        // MultiPV 2 so we can see how much worse the second-best move is -
+        // that gap is what makes the "Great" (only good move) label real.
+        const result = await engine.evaluate(generateFEN(st), { depth: REVIEW_DEPTH, multiPv: 2 });
+        const second = result.lines[1];
+        evals.push({
+          cp: result.cp,
+          mate: result.mate,
+          bestMove: result.bestMove,
+          pv: result.pv,
+          secondCp: second?.cp ?? null,
+          secondMate: second?.mate ?? null,
+          depth: result.depth,
+        });
       }
       setProgress((i + 1) / states.length);
     }
@@ -126,6 +153,9 @@ export function useGameReview(states: GameState[], moves: MoveRecord[]): UseGame
         bestUci: before.bestMove,
         sacrifice,
         isBook: isBookMove(sanNotations, ply),
+        secondCp: before.secondCp,
+        secondMate: before.secondMate,
+        legalMoveCount: countLegalMoves(states[ply], moverColor),
       });
 
       (moverColor === 'white' ? whiteDrops : blackDrops).push(winPercentDrop);
@@ -139,6 +169,7 @@ export function useGameReview(states: GameState[], moves: MoveRecord[]): UseGame
         mateBefore: before.mate,
         mateAfter: after.mate,
         bestMove: before.bestMove,
+        bestPv: before.pv,
         winPercentDrop,
       });
     }
@@ -152,6 +183,9 @@ export function useGameReview(states: GameState[], moves: MoveRecord[]): UseGame
 
   const cancelReview = useCallback(() => {
     cancelledRef.current = true;
+    // Actually stop the engine instead of letting the current search run on in
+    // the background after the user has closed/left the review.
+    getStockfishEngine().cancelAll();
     setReviewing(false);
   }, []);
 

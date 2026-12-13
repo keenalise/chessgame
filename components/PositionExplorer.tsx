@@ -1,136 +1,94 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import {
+  fetchMastersExplorer,
+  isNoMatch,
+  positionKey,
+  EXPLORER_SOURCE_LABEL,
+  type ExplorerData,
+  type ExplorerResult,
+} from '@/lib/openingExplorer';
+import { getStockfishEngine } from '@/lib/stockfishEngine';
+import { parseFEN, uciLineToSan } from '@/lib/chessEngine';
+import { formatEval } from '@/lib/reviewClassification';
 import styles from './PositionExplorer.module.css';
 
-interface ExplorerMove {
-  san?: string;
-  uci: string;
-  white: number;
-  draws: number;
-  black: number;
-}
-
-interface ExplorerGame {
-  winner?: 'white' | 'black';
-  white?: { name?: string; rating?: number };
-  black?: { name?: string; rating?: number };
-  event?: string;
-  year?: number;
-  month?: string;
-}
-
-interface ExplorerData {
-  white?: number;
-  draws?: number;
-  black?: number;
-  moves?: ExplorerMove[];
-  topGames?: ExplorerGame[];
-}
-
+/** Local-engine view of the position (our bundled Stockfish, not cloud eval). */
 interface EngineMove {
-  move: string | null;
-  cp?: number;
-  mate?: number;
-  depth?: number;
+  san: string | null;
+  cp: number | null;
+  mate: number | null;
+  depth: number;
 }
 
-const EXPLORER_URL = 'https://explorer.lichess.ovh/master';
-const CLOUD_EVAL_URL = 'https://lichess.org/api/cloud-eval';
+const ENGINE_DEPTH = 14;
 
-function normalizeFEN(fen: string): string {
-  return fen.trim().split(' ').slice(0, 4).join(' ');
-}
-
-async function fetchExplorerData(fen: string): Promise<ExplorerData | null> {
-  try {
-    const url = `${EXPLORER_URL}?fen=${encodeURIComponent(fen)}&moves=10&topGames=8`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Explorer API error: ${res.status}`);
-    return await res.json();
-  } catch (err) {
-    console.warn('[PositionExplorer] Explorer fetch failed:', err);
-    return null;
-  }
-}
-
-async function fetchEngineMove(fen: string): Promise<EngineMove | null> {
-  try {
-    const url = `${CLOUD_EVAL_URL}?fen=${encodeURIComponent(fen)}&multiPv=1`;
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`Cloud eval error: ${res.status}`);
-    const data = await res.json();
-    const pv = data?.pvs?.[0];
-    if (!pv) return null;
-    return {
-      move: pv.moves ? pv.moves.split(' ')[0] : null,
-      cp: pv.cp,
-      mate: pv.mate,
-      depth: data.depth,
-    };
-  } catch (err) {
-    console.warn('[PositionExplorer] Cloud eval fetch failed:', err);
-    return null;
-  }
-}
-
-function resultLabel(winner?: 'white' | 'black'): string {
+function resultLabel(winner?: 'white' | 'black' | null): string {
   if (winner === 'white') return '1-0';
   if (winner === 'black') return '0-1';
-  return '½-½';
+  return '\u00bd-\u00bd';
+}
+
+/** Runs the bundled Stockfish on the position and renders its pick as SAN. */
+async function analyseLocally(fen: string): Promise<EngineMove | null> {
+  try {
+    const result = await getStockfishEngine().evaluate(fen, { depth: ENGINE_DEPTH });
+    if (!result.bestMove && result.cp == null && result.mate == null) return null;
+    let san: string | null = null;
+    try {
+      san = uciLineToSan(parseFEN(fen), result.pv.length ? result.pv : [result.bestMove ?? ''], 1)[0] ?? null;
+    } catch {
+      san = result.bestMove ?? null;
+    }
+    return { san: san ?? result.bestMove, cp: result.cp, mate: result.mate, depth: result.depth };
+  } catch {
+    return null;
+  }
 }
 
 interface PositionExplorerProps {
   fen: string;
-  /** Optional: convert an engine's UCI move (e.g. "e2e4") to SAN for display. */
-  sanConverter?: (uci: string) => string;
   onClose?: () => void;
 }
 
-// Simple in-memory cache shared across mounts within the same session.
-const explorerCache = new Map<string, ExplorerData | null>();
+// Explorer responses are cached inside lib/openingExplorer; this caches the
+// local engine's verdict per position so reopening the panel is instant.
 const evalCache = new Map<string, EngineMove | null>();
 
-export default function PositionExplorer({ fen, sanConverter, onClose }: PositionExplorerProps) {
-  // Collapsed by default — it's an optional study aid, not a core control, and
+export default function PositionExplorer({ fen, onClose }: PositionExplorerProps) {
+  // Collapsed by default - it's an optional study aid, not a core control, and
   // we only hit the network once the user actually opens it.
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [status, setStatus] = useState<ExplorerResult['status'] | null>(null);
+  const [retryAfterMs, setRetryAfterMs] = useState(0);
   const [data, setData] = useState<ExplorerData | null>(null);
   const [engineMove, setEngineMove] = useState<EngineMove | null>(null);
   const requestToken = useRef(0);
 
   useEffect(() => {
     if (!fen || !open) return;
-    const key = normalizeFEN(fen);
+    const key = positionKey(fen);
     const myToken = ++requestToken.current;
 
     const timer = setTimeout(async () => {
       setLoading(true);
-      setError(false);
 
-      let explorerResult: ExplorerData | null;
-      let engineResult: EngineMove | null;
-
-      if (explorerCache.has(key) && evalCache.has(key)) {
-        explorerResult = explorerCache.get(key) ?? null;
-        engineResult = evalCache.get(key) ?? null;
-      } else {
-        [explorerResult, engineResult] = await Promise.all([fetchExplorerData(fen), fetchEngineMove(fen)]);
-        explorerCache.set(key, explorerResult);
-        evalCache.set(key, engineResult);
-      }
+      // Historical lookup and engine analysis are independent sources - one
+      // failing must never suppress the other.
+      const [explorerResult, engineResult] = await Promise.all([
+        fetchMastersExplorer(fen),
+        evalCache.has(key) ? Promise.resolve(evalCache.get(key) ?? null) : analyseLocally(fen),
+      ]);
+      evalCache.set(key, engineResult);
 
       if (myToken !== requestToken.current) return; // stale response, a newer FEN came in
 
       setLoading(false);
-      if (!explorerResult) {
-        setError(true);
-        setData(null);
-        return;
-      }
-      setData(explorerResult);
+      setStatus(explorerResult.status);
+      setRetryAfterMs(explorerResult.status === 'rate-limited' ? explorerResult.retryAfterMs : 0);
+      setData(explorerResult.status === 'ok' ? explorerResult.data : null);
       setEngineMove(engineResult);
     }, 300);
 
@@ -139,7 +97,7 @@ export default function PositionExplorer({ fen, sanConverter, onClose }: Positio
 
   const totalGames = (data?.white ?? 0) + (data?.draws ?? 0) + (data?.black ?? 0);
   const hasMoves = !!data?.moves?.length;
-  const noData = !loading && !error && data && !hasMoves && !totalGames;
+  const noMatch = !loading && !!data && isNoMatch(data);
 
   // Collapsed: just a small pill in the corner.
   if (!open) {
@@ -175,40 +133,67 @@ export default function PositionExplorer({ fen, sanConverter, onClose }: Positio
       <div className={styles.body}>
         <p className={styles.hint}>Master-game stats &amp; the engine&apos;s pick for the current position.</p>
 
-        {loading && <div className={styles.loading}>Looking up position…</div>}
-
-        {!loading && error && (
-          <div className={styles.empty}>Lookup failed. Check your connection and try again.</div>
-        )}
-
-        {!loading && noData && (
-          <div className={styles.empty}>
-            No master games found from this position.
-            <br />
-            <span className={styles.emptySub}>You&apos;re likely in novel territory.</span>
+        {!loading && status === 'ok' && data?.opening && (
+          <div className={styles.openingTag}>
+            <span className={styles.openingEco}>{data.opening.eco}</span>
+            {data.opening.name}
           </div>
         )}
 
-        {!loading && !error && data && (hasMoves || totalGames > 0) && (
-          <>
-            {engineMove?.move && (
-              <div className={styles.section}>
-                <div className={styles.sectionTitle}>Engine preference</div>
-                <div className={styles.engineMove}>
-                  <span className={styles.moveTag}>
-                    {sanConverter ? sanConverter(engineMove.move) : engineMove.move}
-                  </span>
-                  <span className={styles.eval}>
-                    {engineMove.mate != null
-                      ? `mate in ${Math.abs(engineMove.mate)}`
-                      : engineMove.cp != null
-                      ? (engineMove.cp / 100).toFixed(2)
-                      : ''}
-                  </span>
-                </div>
-              </div>
-            )}
+        {loading && <div className={styles.loading}>Looking up position…</div>}
 
+        {!loading && status === 'rate-limited' && (
+          <div className={styles.empty}>
+            The explorer is rate-limiting requests.
+            <br />
+            <span className={styles.emptySub}>
+              Try again in about {Math.max(1, Math.round(retryAfterMs / 1000))}s.
+            </span>
+          </div>
+        )}
+
+        {!loading && status === 'timeout' && (
+          <div className={styles.empty}>
+            The explorer took too long to respond.
+            <br />
+            <span className={styles.emptySub}>Engine analysis below is unaffected.</span>
+          </div>
+        )}
+
+        {!loading && status === 'error' && (
+          <div className={styles.empty}>
+            Could not reach the opening explorer.
+            <br />
+            <span className={styles.emptySub}>Check your connection and try again.</span>
+          </div>
+        )}
+
+        {!loading && noMatch && (
+          <div className={styles.empty}>
+            No matching games in the {EXPLORER_SOURCE_LABEL}.
+            <br />
+            <span className={styles.emptySub}>
+              That doesn&apos;t mean the position has never occurred — this database covers a
+              curated set of master games.
+            </span>
+          </div>
+        )}
+
+        {!loading && engineMove?.san && (
+          <div className={styles.section}>
+            <div className={styles.sectionTitle}>Engine analysis (Stockfish)</div>
+            <div className={styles.engineMove}>
+              <span className={styles.moveTag}>{engineMove.san}</span>
+              <span className={styles.eval}>
+                {formatEval(engineMove.cp, engineMove.mate)}
+                {engineMove.depth ? ` · depth ${engineMove.depth}` : ''}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {!loading && status === 'ok' && data && (hasMoves || totalGames > 0) && (
+          <>
             {hasMoves && (
               <div className={styles.section}>
                 <div className={styles.sectionTitle}>Master continuations ({totalGames} games)</div>
@@ -250,8 +235,9 @@ export default function PositionExplorer({ fen, sanConverter, onClose }: Positio
                           {g.black?.rating ?? '?'})
                         </div>
                         <div className={styles.gameMeta}>
-                          {g.event || ''}
-                          {year ? ` · ${year}` : ''} · {resultLabel(g.winner)}
+                          {year ? `${year} · ` : ''}
+                          {resultLabel(g.winner)}
+                          {g.uci ? ` · played ${g.uci}` : ''}
                         </div>
                       </div>
                     );
@@ -261,6 +247,10 @@ export default function PositionExplorer({ fen, sanConverter, onClose }: Positio
             )}
           </>
         )}
+
+        <div className={styles.attribution}>
+          Historical data: {EXPLORER_SOURCE_LABEL} · engine: local Stockfish
+        </div>
       </div>
     </div>
   );

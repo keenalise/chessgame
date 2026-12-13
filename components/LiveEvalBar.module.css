@@ -1,0 +1,63 @@
+.bar {
+  position: relative;
+  width: 26px;
+  flex: 0 0 auto;
+  align-self: stretch;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  background: #2a3a4f;
+  box-shadow: var(--shadow-sm);
+}
+
+.black {
+  background: #2a3a4f;
+  transition: height 0.3s ease;
+}
+
+.white {
+  background: #f4f8fc;
+  transition: height 0.3s ease;
+}
+
+.num {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.3px;
+}
+
+.numWhite {
+  bottom: 3px;
+  color: #22384d;
+}
+
+.numBlack {
+  top: 3px;
+  color: #eef4fb;
+}
+
+/* Thin sweep while a search is in flight. */
+.pulse {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent, rgba(59, 130, 196, 0.25), transparent);
+  animation: evalPulse 1.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes evalPulse {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}

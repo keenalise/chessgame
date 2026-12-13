@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { getSavedGame } from '@/lib/gameStorage';
 import { createInitialState, applyMove } from '@/lib/chessEngine';
 import type { GameState, MoveRecord, PieceKind, Pos } from '@/lib/chessTypes';
 import GameReviewPanel from '@/components/GameReviewPanel';
@@ -37,7 +38,8 @@ const centerStyle: React.CSSProperties = {
  */
 export default function ReviewPage() {
   const router = useRouter();
-  const { loading } = useAuth({ requireAuth: true });
+  const auth = useAuth({ requireAuth: true });
+  const { loading } = auth;
   const [rebuild, setRebuild] = useState<{ states: GameState[]; moves: MoveRecord[] } | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -45,8 +47,15 @@ export default function ReviewPage() {
     document.title = 'Game Review — KeenChess';
   }, []);
 
+  // Source order: an archived game named by ?game=<id>, else the handoff the
+  // play page writes right before opening this window.
   const serialized = useMemo<SerializedMove[] | null>(() => {
     if (typeof window === 'undefined') return null;
+    const gameId = new URLSearchParams(window.location.search).get('game');
+    if (gameId) {
+      const saved = getSavedGame(auth.user?.uid, gameId);
+      if (saved?.moves?.length) return saved.moves as SerializedMove[];
+    }
     try {
       const raw = localStorage.getItem(REVIEW_STORAGE_KEY);
       if (!raw) return null;
@@ -55,7 +64,7 @@ export default function ReviewPage() {
     } catch {
       return null;
     }
-  }, []);
+  }, [auth.user?.uid]);
 
   useEffect(() => {
     if (loading) return;

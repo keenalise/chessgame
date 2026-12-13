@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import { signOutUser } from '@/lib/firebase';
+import { listSavedGames, describeGame, resultLabel, type SavedGame } from '@/lib/gameStorage';
 import styles from './dashboard.module.css';
 
 /** Tracks a consecutive-day visit streak in localStorage (best-effort). */
@@ -46,6 +47,14 @@ export default function DashboardPage() {
   const router = useRouter();
   const [mode, setMode] = useState<'standard' | 'computer'>('standard');
   const streak = useVisitStreak();
+  const [games, setGames] = useState<SavedGame[]>([]);
+
+  // Finished games are archived locally by the play page; load them once the
+  // user is known so the history is scoped to that account.
+  useEffect(() => {
+    if (loading) return;
+    setGames(listSavedGames(user?.uid));
+  }, [loading, user?.uid]);
 
   /** Navigate to a puzzle/trainer's own full-screen page. */
   const openPuzzle = (slug: 'daily' | 'random' | 'eight-queens' | 'knights-tour') =>
@@ -55,6 +64,11 @@ export default function DashboardPage() {
     if (!confirm('Are you sure you want to log out?')) return;
     await signOutUser();
     router.push('/');
+  }
+
+  /** Opens the preparation workspace with a fresh starting position. */
+  function openPreparation() {
+    router.push('/preparation');
   }
 
   function startGame() {
@@ -143,6 +157,19 @@ export default function DashboardPage() {
               </div>
             </section>
 
+            <section className={styles.prepCard}>
+              <div className={styles.prepText}>
+                <h2 className={styles.prepTitle}>Chess Preparation</h2>
+                <p className={styles.prepDesc}>
+                  Explore historical master games, study positions, compare continuations, and
+                  analyse with Stockfish.
+                </p>
+              </div>
+              <button className={styles.prepBtn} onClick={openPreparation}>
+                Open workspace
+              </button>
+            </section>
+
             <section className={styles.previewRow}>
               <button className={styles.previewCard} onClick={() => openPuzzle('random')}>
                 <MiniBoard pieces="♘" />
@@ -164,14 +191,54 @@ export default function DashboardPage() {
             <section className={styles.historyCard}>
               <div className={styles.historyHead}>
                 <h3>Game History</h3>
+                {games.length > 0 && <span className={styles.historyCount}>{games.length} saved</span>}
               </div>
-              <div className={styles.historyEmpty}>
-                <span className={styles.historyEmptyIcon}>♟</span>
-                <p>Your finished games will show here.</p>
-                <button className={styles.secondaryBtn} onClick={startGame}>
-                  Play your first game
-                </button>
-              </div>
+              {games.length === 0 ? (
+                <div className={styles.historyEmpty}>
+                  <span className={styles.historyEmptyIcon}>♟</span>
+                  <p>Your finished games will show here.</p>
+                  <button className={styles.secondaryBtn} onClick={startGame}>
+                    Play your first game
+                  </button>
+                </div>
+              ) : (
+                <ul className={styles.historyList}>
+                  {games.map((g) => {
+                    const youWon = g.vsComputer && g.winner !== 'draw' && g.winner === g.playerColor;
+                    const outcome =
+                      g.winner === 'draw' ? 'draw' : g.vsComputer ? (youWon ? 'win' : 'loss') : 'decisive';
+                    return (
+                      <li key={g.id} className={styles.historyRow}>
+                        <span
+                          className={`${styles.historyResult} ${
+                            outcome === 'win'
+                              ? styles.historyWin
+                              : outcome === 'loss'
+                              ? styles.historyLoss
+                              : styles.historyDraw
+                          }`}
+                        >
+                          {resultLabel(g)}
+                        </span>
+                        <span className={styles.historyMeta}>
+                          <span className={styles.historyTitle}>
+                            {g.vsComputer ? `vs Computer${g.botLevel ? ` · ${g.botLevel}` : ''}` : 'Pass & Play'}
+                          </span>
+                          <span className={styles.historySub}>
+                            {describeGame(g)} · {new Date(g.savedAt).toLocaleDateString()}
+                          </span>
+                        </span>
+                        <button
+                          className={styles.historyReviewBtn}
+                          onClick={() => window.open(`/review?game=${encodeURIComponent(g.id)}`, 'keenchess-review')}
+                        >
+                          Review
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
           </main>
 
@@ -200,7 +267,7 @@ export default function DashboardPage() {
               <button className={styles.quickRow} onClick={() => openPuzzle('random')}>
                 <span>🎲</span> Random Puzzle
               </button>
-              <button className={styles.quickRow} onClick={() => router.push('/play')}>
+              <button className={styles.quickRow} onClick={openPreparation}>
                 <span>🔍</span> Position Explorer
               </button>
             </section>

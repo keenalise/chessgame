@@ -149,9 +149,18 @@
 }
 
 /* ---- Board ---- */
+/* Board plus the live evaluation bar sitting alongside it. */
+.boardRow {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
 .boardWrap {
   position: relative;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border-radius: 8px;
   overflow: hidden;
   box-shadow: var(--shadow);
@@ -503,6 +512,75 @@
   color: #fff;
 }
 
+/* ---- Bot difficulty selector ---- */
+.botLevels {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.botLevelsLabel {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+
+.botLevelRow {
+  display: flex;
+  gap: 6px;
+}
+
+.botLevelBtn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.botLevelBtn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.botLevelActive {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.botLevelActive:hover {
+  background: var(--accent-hover);
+  color: var(--accent-contrast);
+}
+
+.botLevelBlurb {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.botFallback {
+  font-size: 10.5px;
+  color: #b4701c;
+  line-height: 1.4;
+}
+
 .movesTitle {
   font-size: 11px;
   text-transform: uppercase;
@@ -700,4 +778,24 @@
   .sidePanel {
     width: min(94vw, 880px);
   }
+}
+
+/* Sends the current position to the preparation workspace. */
+.prepBtn {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.prepBtn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
 }

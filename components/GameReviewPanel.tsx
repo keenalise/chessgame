@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameState, MoveRecord, Piece, Pos } from '@/lib/chessTypes';
 import { pieceImageUrl } from '@/lib/chessTypes';
+import { generateFEN, uciLineToSan } from '@/lib/chessEngine';
+import { identifyOpening } from '@/lib/openingBook';
 import { useGameReview } from '@/hooks/useGameReview';
 import {
   CLASSIFICATION_ORDER,
@@ -20,6 +22,7 @@ const CLASSIFICATION_LABEL: Record<MoveClassification, string> = {
   excellent: 'Excellent',
   good: 'Good',
   book: 'Book',
+  forced: 'Forced',
   inaccuracy: 'Inaccuracy',
   mistake: 'Mistake',
   blunder: 'Blunder',
@@ -34,6 +37,7 @@ const CLASSIFICATION_GLYPH: Record<MoveClassification, string> = {
   excellent: '✓',
   good: '✓',
   book: '◉',
+  forced: '⇥',
   inaccuracy: '?!',
   mistake: '?',
   blunder: '??',
@@ -46,6 +50,7 @@ const ICON_CLASS: Record<MoveClassification, string> = {
   excellent: styles.iconExcellent,
   good: styles.iconGood,
   book: styles.iconBook,
+  forced: styles.iconForced,
   inaccuracy: styles.iconInaccuracy,
   mistake: styles.iconMistake,
   blunder: styles.iconBlunder,
@@ -275,6 +280,20 @@ export default function GameReviewPanel({
     return { white, black };
   }, [reviewedMoves]);
 
+  // Which opening the game followed, from the same book that drives Book tags.
+  const opening = useMemo(() => identifyOpening(moves.map((m) => m.notation)), [moves]);
+
+  // Turning points: the moves that cost the most win% (worst first). Book and
+  // forced moves are excluded - neither reflects a choice the player made.
+  const keyMoments = useMemo(
+    () =>
+      reviewedMoves
+        .filter((rm) => ['inaccuracy', 'mistake', 'blunder'].includes(rm.classification))
+        .sort((a, b) => b.winPercentDrop - a.winPercentDrop)
+        .slice(0, 3),
+    [reviewedMoves]
+  );
+
   const displayState = states[displayPly];
   const currentEval = evaluations[displayPly] ?? null;
   const currentMove = displayPly > 0 ? reviewedMoves[displayPly - 1] : null;
@@ -282,6 +301,33 @@ export default function GameReviewPanel({
   const whiteFrac = currentEval ? whiteWinFraction(currentEval.cp, currentEval.mate) : 0.5;
   const evalText = currentEval ? formatEval(currentEval.cp, currentEval.mate) : '0.0';
   const evalFavoursWhite = whiteFrac >= 0.5;
+
+  // Engine's recommended continuation FROM the position now on the board.
+  const currentPvSan = useMemo(() => {
+    const ev = evaluations[displayPly];
+    if (!ev?.pv?.length) return [];
+    return uciLineToSan(states[displayPly], ev.pv, 6);
+  }, [evaluations, displayPly, states]);
+
+  // What the engine would have played instead of the move just made.
+  const bestMoveSan = useMemo(() => {
+    if (!currentMove || displayPly < 1) return null;
+    return uciLineToSan(states[displayPly - 1], currentMove.bestPv, 1)[0] ?? null;
+  }, [currentMove, displayPly, states]);
+
+  /**
+   * Sends the position currently displayed (not the final one) to the
+   * preparation workspace in a new tab. Opened synchronously from the click
+   * so popup blockers allow it; the review state is left untouched.
+   */
+  function openPreparation() {
+    window.open(`/preparation?fen=${encodeURIComponent(generateFEN(displayState))}`, '_blank', 'noopener');
+  }
+
+  // Only suggest a better move when the played move actually wasn't one.
+  const showBetterMove =
+    !!currentMove?.bestMove &&
+    !['best', 'brilliant', 'great', 'book', 'forced'].includes(currentMove.classification);
 
   // Group plies into number | white | black rows for the move list.
   const moveRows: { n: number; whitePly: number; blackPly: number }[] = [];
@@ -404,19 +450,42 @@ export default function GameReviewPanel({
                         style={{ color: `var(--cls-${currentMove.classification})` }}
                       >
                         {CLASSIFICATION_LABEL[currentMove.classification]}
-                        {currentMove.bestMove &&
-                          currentMove.classification !== 'best' &&
-                          currentMove.classification !== 'brilliant' &&
-                          currentMove.classification !== 'great' &&
-                          currentMove.classification !== 'book' && (
-                            <span className={styles.bestLine}> · Best: {formatUci(currentMove.bestMove)}</span>
-                          )}
+                        {showBetterMove && (
+                          <span className={styles.bestLine}>
+                            {' '}
+                            · Best: {bestMoveSan ?? formatUci(currentMove.bestMove)}
+                          </span>
+                        )}
                       </span>
                     </div>
                   </>
                 ) : (
                   <span className={styles.currentMoveStart}>Starting position</span>
                 )}
+                <span className={styles.turnChip}>
+                  <span
+                    className={`${styles.turnDot} ${
+                      displayState.turn === 'white' ? styles.turnDotWhite : styles.turnDotBlack
+                    }`}
+                    aria-hidden
+                  />
+                  {displayState.turn === 'white' ? 'White' : 'Black'} to move
+                </span>
+              </div>
+
+              {/* Engine readout for the position currently on the board. */}
+              <div className={styles.engineRow}>
+                <span className={styles.engineEval}>{evalText}</span>
+                {currentPvSan.length > 0 ? (
+                  <span className={styles.enginePv}>
+                    <span className={styles.engineLabel}>Best line</span> {currentPvSan.join(' ')}
+                  </span>
+                ) : (
+                  <span className={styles.enginePvEmpty}>
+                    {currentEval?.mate != null ? 'Mate — no continuation' : 'No engine line for this position'}
+                  </span>
+                )}
+                {currentEval?.depth ? <span className={styles.engineDepth}>depth {currentEval.depth}</span> : null}
               </div>
 
               <div className={styles.navRow}>
@@ -441,12 +510,22 @@ export default function GameReviewPanel({
                   ⏭
                 </button>
               </div>
+              <button
+                className={styles.prepBtn}
+                onClick={openPreparation}
+                title="Open this position in the preparation workspace"
+              >
+                🔍 Explore Historical Position
+              </button>
               <div className={styles.hintRow}>← → arrow keys to step · right-drag to draw arrows</div>
             </div>
 
             {/* RIGHT: accuracy, classification summary, move list */}
             <div className={styles.rightPane}>
-              <div className={styles.accuracyRow}>
+              <div
+                className={styles.accuracyRow}
+                title="Accuracy maps the average win% lost per move onto a 0-100 score (the formula Lichess uses). 100% means no win probability was given away."
+              >
                 <div className={styles.accuracyCard}>
                   <span className={styles.accuracyLabel}>White</span>
                   <span className={styles.accuracyValue}>{whiteAccuracy}%</span>
@@ -476,6 +555,30 @@ export default function GameReviewPanel({
                   </div>
                 ))}
               </div>
+
+              {opening && (
+                <div className={styles.openingRow}>
+                  <span className={styles.openingLabel}>Opening</span>
+                  <span className={styles.openingName}>{opening.name}</span>
+                  <span className={styles.openingPlies}>{opening.plies} in book</span>
+                </div>
+              )}
+
+              {keyMoments.length > 0 && (
+                <div className={styles.moments}>
+                  <div className={styles.movesTitle}>Key moments</div>
+                  {keyMoments.map((rm) => (
+                    <button key={rm.ply} className={styles.momentRow} onClick={() => goTo(rm.ply + 1)}>
+                      <ClassIcon c={rm.classification} />
+                      <span className={styles.momentMove}>
+                        {Math.floor(rm.ply / 2) + 1}
+                        {rm.ply % 2 === 0 ? '.' : '\u2026'} {rm.notation}
+                      </span>
+                      <span className={styles.momentDrop}>-{rm.winPercentDrop.toFixed(1)}%</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className={styles.movesTitle}>Moves</div>
               <div className={styles.moveList}>
